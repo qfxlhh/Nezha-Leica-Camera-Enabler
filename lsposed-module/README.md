@@ -8,19 +8,23 @@ Original author: mexusbg. Current maintainer: qfxlhh.
 
 ## What it fixes
 
-1. **Leica frames rejected after capture** — mediaeditor `2.10.43.1.4` (and the earlier
-   `2.10.43.0.6`) rejects camera-produced Leica templates because required photo fields
-   fail the common requirement check (`x60.c1.a(...)` / `w60.x0.a(...)`) used by the
-   gallery watermark template validation.
+1. **Leica frames rejected after capture** — mediaeditor `2.10.43.3.4` / `2.10.43.1.4` /
+   `2.10.43.0.6` rejects camera-produced Leica templates because required photo fields fail
+   the common requirement check used by the gallery watermark template validation.
    Nezha photos are classified as non-Leica, producing *"unrecognized shooting
-   parameters"* when the same frame was available in Camera. The error result (`f70.a$b`) is replaced
-   with the existing success singleton (`f70.a$a`) so all Leica entry points agree.
+   parameters"* when the same frame was available in Camera. The error result is replaced
+   with the existing success singleton so all Leica entry points agree.
    Validation and name replacement are limited to photos carrying Xiaomi 17 Ultra
    (`17 Ultra`/`nezha`) camera Make/Model metadata and `DateTimeOriginal`. Screenshots,
    imported images, and photos from other device models keep the stock behavior and name.
    The watermark config's 2000 ms network-time request is also replaced with the
    device clock; other network-time callers remain unchanged. This reduces online
    watermark loading time while retaining cached cloud config and resource download.
+
+   The gallery targets are **not looked up by obfuscated name**: Xiaomi renames the whole
+   app on every gallery update, so the module locates the three hooks from their structure
+   with DexKit (see *If a HyperOS update breaks it* below). Known class names are only a
+   fast path.
 
 2. **Leica camera-island ring settings** — the Leica/Leitz variant has a control
    ring on the camera island; nezha does not, but the Leica props make its settings
@@ -95,20 +99,35 @@ watermark hook. libxposed provides no `XposedHelpers`, so reflection is done by 
 
 ## If a HyperOS update breaks it
 
-The gallery hooks resolve their targets by **shape**, so a rebuilt mediaeditor usually only
-needs the outer class names refreshed. Current mappings:
+A gallery update re-obfuscates the whole mediaeditor package (every class moves and is
+renamed), so name-based hooks break on every release. This module therefore resolves the
+three gallery targets **from the dex itself** with DexKit, falling back to it whenever a
+known name no longer matches:
+
+- **Requirement check** — a static method whose return type is an abstract class with
+  exactly two variants: a success singleton (static self-typed field) and an int-coded
+  error (constructor taking an `int`). One of its parameters is the EXIF reader
+  (an app class exposing `String get(String)`). The success/error classes are read from the
+  return type, so the result shape needs no mapping.
+- **Device-name builder** — among the `static String (EXIF, WatermarkGroup, boolean)`
+  helpers, the right one is identified by behaviour: it upper-cases the composed name and
+  then switches on the resulting `hashCode` to translate brand names. Date/lens/parameter
+  helpers share the signature but do not have that fingerprint.
+- **Network-time helper** — the static `long (long)` method that builds an HTTP `HEAD`
+  request.
+
+Known class names (`WM_VERIFY_CLASSES`, `WM_NAME_CLASSES`, `NETWORK_TIME_CLASSES`) remain as
+a fast path for the builds listed below; they save the DexKit scan but are not required:
 
 | mediaeditor | requirement check | watermark name | network time |
 |-------------|-------------------|----------------|--------------|
-| 2.10.43.1.4 (versionCode 210994314) | `x60.c1.a(Watermark, String, ExifReader, WatermarkGroup)` → `f70.a` | `p80.i.o(ExifReader, WatermarkGroup, boolean)` | `ba0.a.a(long)` |
+| 2.10.43.3.4 (versionCode 210994334) | `y60.e1.a(Watermark, String, ExifReader, WatermarkGroup)` → `g70.a` | `q80.i.o(ExifReader, WatermarkGroup, boolean)` | `ca0.a.a(long)` |
+| 2.10.43.1.4 (versionCode 210994314) | `x60.c1.a(...)` → `f70.a` | `p80.i.o(...)` | `ba0.a.a(long)` |
 | 2.10.43.0.6 (versionCode 210430006) | `w60.x0.a(...)` → `e70.a` | `o80.h.o(...)` | `aa0.a.a(long)` |
 
-The arrays `WM_VERIFY_CLASSES`, `WM_NAME_CLASSES` and `NETWORK_TIME_CLASSES` in
-`HookEntry.java` list the known names newest-first; add the new name at the front when an
-update rewrites them again. The requirement hook derives the result type and its
-success/error variants from the matched method's return type, so only the outer class name
-is version-specific. The EXIF reader is matched structurally (`String → String`), not by
-name. Stable log markers at runtime:
+A re-obfuscated build needs no source change as long as the logic keeps the same shape;
+only an actual logic change (new parameters, new verification stage, different result
+model) requires updating the discovery rules. Stable log markers at runtime:
 
 - `gallery requirement hook active on …` (plus `result=` / `success=`)
 - `gallery watermark name override active via …`
