@@ -62,6 +62,21 @@ Original author: mexusbg. Current maintainer: qfxlhh.
    To change the text, edit `WATERMARK_DEV` in `HookEntry.java`
    and rebuild.
 
+4. **Stock camera + 徕卡一瞬 only** — the Leica system props are still present (the
+   gallery/watermark side needs them), but inside the camera process the module now
+   reports the LCC theme as off (`Te.b.V()` → `false`). That restores the stock Xiaomi
+   camera UI and the original filter panel (原图/正片/负片/鲜艳), and leaves other
+   camera behaviour unchanged. To keep the Leica "徕卡一瞬" (Leica Essential) mode in that
+   stock UI, the module forces `LegendaryEnter.support()` to `true` and overrides the
+   stock mode-title resource (`a7.l.L0()`) to the Leica string (`module_name_legendary`),
+   so the mode reads "徕卡一瞬" instead of the stock "传奇一瞬". The mode's own camera
+   simulations (LEICA M9 etc.) are unchanged. Camera class names in this paragraph are
+   from MiuiCamera `6.7.000500.0`; the mode entry class and `LegendaryEnter.support()`
+   are the stable public names, while `Te.b.V` / `a7.l.L0` are version-specific.
+
+   The control-ring hooks (in-camera `supportHandleRing` and Settings
+   `supportCameraMRFunction`) are untouched.
+
 ## Build
 
 Open `lsposed-module/` in Android Studio, or from a shell (the Gradle wrapper is
@@ -95,7 +110,8 @@ watermark hook. libxposed provides no `XposedHelpers`, so reflection is done by 
    and `watermark network-time hook active`.
 4. Verify: a Leica frame selected in Camera remains editable after reopening the
    photo in Gallery; the "Camera ring" entry is gone from both the camera settings and system Settings;
-   and the watermark reads "XIAOMI 17 Ultra by Leica" (camera + gallery).
+   the watermark reads "XIAOMI 17 Ultra by Leica" (camera + gallery); and the camera
+   shows the stock Xiaomi filter panel plus a "徕卡一瞬" mode tab.
 
 ## If a HyperOS update breaks it
 

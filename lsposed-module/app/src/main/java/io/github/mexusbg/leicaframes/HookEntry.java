@@ -110,6 +110,8 @@ public class HookEntry extends XposedModule {
             }
         } else if (PKG_CAMERA.equals(pkg)) {
             safe("ring", () -> hookHideHandleRing(cl));
+            safe("camera stock theme", () -> hookCameraStockTheme(cl));
+            safe("camera legendary mode", () -> hookLegendaryMode(cl));
             if (apk != null) {
                 final String apkPath = apk;
                 safe("camera watermark-name", () -> hookCameraWatermarkName(cl, apkPath));
@@ -150,6 +152,99 @@ public class HookEntry extends XposedModule {
         }
         hook(m).intercept(chain -> Boolean.FALSE);
         log(Log.INFO, TAG, "camera control-ring UI hidden (supportHandleRing=false).");
+    }
+
+    // ---------------------------------------------------------------- stock camera -----
+
+    /**
+     * Keep the stock Xiaomi camera UI and filter set while the system still carries the
+     * Leica theme props (needed by the gallery). {@code Te.b.V()} is the camera's LCC theme
+     * gate; forcing it off in this process restores the original camera UI and filters.
+     */
+    private void hookCameraStockTheme(ClassLoader cl) {
+        Class<?> feature = findClass("Te.b", cl);
+        if (feature == null) {
+            log(Log.WARN, TAG, "Te.b not found — stock camera theme hook skipped.");
+            return;
+        }
+        Method v = findMethod(feature, "V", 0);
+        if (v == null || v.getReturnType() != boolean.class
+                || !Modifier.isStatic(v.getModifiers())) {
+            log(Log.WARN, TAG, "Te.b.V() not found — stock camera theme hook skipped.");
+            return;
+        }
+        hook(v).intercept(chain -> Boolean.FALSE);
+        log(Log.INFO, TAG, "camera stock theme forced (Te.b.V=false).");
+    }
+
+    /**
+     * Add only the Leica Essential ("徕卡一瞬") mode entry to the stock camera UI. The real
+     * module class name is stable; the mode is hidden on stock builds because its
+     * {@code support()} delegates to the LCC theme gate.
+     */
+    private void hookLegendaryMode(ClassLoader cl) {
+        Class<?> enter = findClass(
+                "com.android.camera.features.mode.legendary.LegendaryEnter", cl);
+        if (enter == null) {
+            log(Log.WARN, TAG, "LegendaryEnter not found — 徕卡一瞬 entry hook skipped.");
+            return;
+        }
+        Method support = findMethod(enter, "support", 0);
+        if (support == null || support.getReturnType() != boolean.class) {
+            log(Log.WARN, TAG, "LegendaryEnter.support() not found — 徕卡一瞬 entry skipped.");
+            return;
+        }
+        hook(support).intercept(chain -> Boolean.TRUE);
+        log(Log.INFO, TAG, "徕卡一瞬 mode entry forced on (LegendaryEnter.support=true).");
+
+        // On the stock theme the mode-config provider (a7.l, the non-LCC variant chosen by
+        // a7.j when Te.b.V() is false) titles the mode "传奇一瞬". Keep the Leica title
+        // "徕卡一瞬" by resolving the Leica string resource at runtime.
+        Class<?> stockConfig = findClass("a7.l", cl);
+        if (stockConfig != null) {
+            Method title = findMethod(stockConfig, "L0", 0);
+            if (title != null && title.getReturnType() == int.class) {
+                hook(title).intercept(chain -> {
+                    int id = leicaLegendaryTitle(cl);
+                    return id != 0 ? id : chain.proceed();
+                });
+                log(Log.INFO, TAG, "徕卡一瞬 mode title override active (a7.l.L0).");
+            }
+        }
+    }
+
+    /**
+     * Resolve the Leica mode title ({@code R.string.module_name_legendary}). The camera
+     * resource names are obfuscated in the resource table, so read the R field from the
+     * known R classes instead of looking the name up.
+     */
+    private int leicaLegendaryTitle(ClassLoader cl) {
+        String[] rClasses = {
+                "ci.e", "ap.d", "Eo.j", "f6.T", "jp.e", "Jp.b", "Kn.c", "Y5.i",
+                "Om.b", "ro.f", "So.b", "Uq.t", "up.d", "Un.i"
+        };
+        for (String name : rClasses) {
+            Class<?> r = findClass(name, cl);
+            if (r == null) continue;
+            try {
+                Field f = r.getDeclaredField("module_name_legendary");
+                f.setAccessible(true);
+                int id = f.getInt(null);
+                if (id != 0) return id;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Class<?> activityThread = Class.forName("android.app.ActivityThread", false, cl);
+            Object app = activityThread.getMethod("currentApplication").invoke(null);
+            if (app instanceof android.content.Context) {
+                int id = ((android.content.Context) app).getResources()
+                        .getIdentifier("module_name_legendary", "string", "com.android.camera");
+                if (id != 0) return id;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
     }
 
     // ------------------------------------------------------------- ring (settings) ------
